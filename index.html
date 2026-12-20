@@ -159,7 +159,7 @@ button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
   <details class="card" id="mealBox" data-k="meal"><summary>🍽 Meal plan &amp; food supply</summary><div class="inner"></div></details>
   <details class="card" id="needsBox" data-k="needs" style="display:none"><summary>🥗 Food needs &amp; allergies</summary><div class="inner"></div></details>
   <div class="card" id="adminTools" style="display:none">
-    <b>Admin tools</b>
+    <b>Captain tools</b>
     <p class="hint" style="margin:4px 0 8px">Download everything people say they will bring: by person and by list.</p>
     <div class="dl">
       <button id="dlDoc" class="primary">Download Word document</button>
@@ -273,7 +273,7 @@ button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
 <dialog id="needsDlg" style="max-width:420px;width:94vw">
   <div style="display:flex;flex-direction:column;gap:8px">
     <b>My food needs</b>
-    <div class="hint">Only the admin and the cook can see this, so meals can be planned safely for everyone.</div>
+    <div class="hint">Only the captain and the cook can see this, so meals can be planned safely for everyone.</div>
     <label class="f">Allergies or foods I can't eat<input type="text" id="ndAllergy" maxlength="120" placeholder="e.g. peanuts, shellfish"></label>
     <label style="display:flex;gap:8px;align-items:center;font-size:.9rem"><input type="checkbox" id="ndNone"> I'm not allergic to anything, and I can eat everything</label>
     <label class="f">Diet<input type="text" id="ndDiet" maxlength="80" placeholder="e.g. vegetarian, no pork"></label>
@@ -545,7 +545,7 @@ $("copy").onclick = async () => { try { await navigator.clipboard.writeText(shar
 
 const PALETTE = ["#d9822b", "#8e5bd6", "#c2476b", "#2f8f5b", "#c9a227", "#2b8cc4", "#a0522d", "#5b6fd6"];
 const hashStr = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
-// Only the admin sees other people's ticks in their own colours; everyone else sees one colour.
+// Only the captain sees other people's ticks in their own colours; everyone else sees one colour.
 const tickColor = id => (isAdmin() && id !== uid) ? PALETTE[hashStr(id) % PALETTE.length] : "var(--me)";
 
 function members() {
@@ -779,9 +779,9 @@ function isDone(it, pid, mode) { return mode === "tick" ? !!(it.checks && it.che
 function renderNotices() {
   const box = $("notice"); box.textContent = ""; if (!state.sections) return;
   const copied = +(localStorage.getItem(copiedKey) || 0), msgs = [];
-  if (isAdmin() && +(localStorage.getItem(adminAtKey) || 0) > copied) msgs.push("You are the admin. Your personal link now carries your admin code. Copy it and keep it somewhere safe (for example your own WhatsApp chat). It is the only way to get admin rights back on another phone or browser.");
+  if (isAdmin() && +(localStorage.getItem(adminAtKey) || 0) > copied) msgs.push("You are the captain. Your personal link now carries your captain code. Copy it and keep it somewhere safe (for example your own WhatsApp chat). It is the only way to get captain rights back on another phone or browser.");
   const me = (state.members || {})[uid];
-  if (!isAdmin() && me && me.accessAt > 1 && me.accessAt > copied) msgs.push("The admin changed which lists you can see. Copy your personal link again so your access is saved in it.");
+  if (!isAdmin() && me && me.accessAt > 1 && me.accessAt > copied) msgs.push("The captain changed which lists you can see. Copy your personal link again so your access is saved in it.");
   msgs.forEach(m => {
     const n = document.createElement("div"); n.className = "notice";
     const sp = document.createElement("span"); sp.textContent = m;
@@ -818,7 +818,7 @@ function render() {
     const nm = document.createElement("span"); nm.textContent = p.name + (p.id === uid ? " (you)" : "");
     if (admin) { nm.className = "who"; nm.title = `See what ${p.name} has packed and is bringing`; nm.onclick = () => personDialog(p); }
     b.append(nm);
-    if (p.id === state.owner) b.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "admin" }));
+    if (p.id === state.owner) b.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "captain" }));
     const bar = document.createElement("div"); bar.className = "bar"; const fill = document.createElement("i");
     fill.style.width = mine.length ? (100 * done / mine.length) + "%" : "0"; bar.append(fill);
     const pc = document.createElement("div"); pc.className = "pc"; pc.textContent = `${done} of ${mine.length} packed`;
@@ -871,7 +871,7 @@ function render() {
   visSecs.forEach(s => {
     const card = document.createElement("div"); card.className = "card sec";
     const h = document.createElement("h2"); const sp = document.createElement("span"); sp.textContent = s.name;
-    if (s.private) sp.append(tag(s.private === uid ? "🔒 Only you" : "🔒 Private · " + nameOf(s.private), "Only the person who made it (and the admin) can see this section"));
+    if (s.private) sp.append(tag(s.private === uid ? "🔒 Only you" : "🔒 Private · " + nameOf(s.private), "Only the person who made it (and the captain) can see this section"));
     if (admin && !s.private && !secPublic(s)) { const n = Object.values(state.members || {}).filter(m => m.access && m.access[s.id]).length; sp.append(tag(`🔒 Restricted · ${n} can see`, "Use the Lists button next to a person to give access")); }
     if (admin && hiddenNames(s).length) sp.append(tag("Hidden by " + hiddenNames(s).join(", ")));
     if (admin && !s.private) {
@@ -894,7 +894,7 @@ function render() {
       const mode = modeOf(it, s), who = seers(it, s, mem);
       const row = document.createElement("div"); row.className = "item";
       const t = document.createElement("div"); t.className = "t"; t.textContent = it.text;
-      if (it.private && !s.private) t.append(tag(it.private === uid ? "🔒 Only you" : "🔒 Private · " + nameOf(it.private), "Only the person who added it (and the admin) can see this item"));
+      if (it.private && !s.private) t.append(tag(it.private === uid ? "🔒 Only you" : "🔒 Private · " + nameOf(it.private), "Only the person who added it (and the captain) can see this item"));
       if (admin && hiddenNames(it).length) t.append(tag("Hidden by " + hiddenNames(it).join(", ")));
       row.append(t);
 
@@ -1100,11 +1100,11 @@ function showBlocked() {
   w.append(Object.assign(document.createElement("h1"), { textContent: heading() }));
   const c = document.createElement("div"); c.className = "card";
   c.append(Object.assign(document.createElement("b"), { textContent: "You were removed from this list." }));
-  c.append(Object.assign(document.createElement("p"), { className: "hint", textContent: "The admin removed you permanently. If you think this is a mistake, please contact the admin." }));
+  c.append(Object.assign(document.createElement("p"), { className: "hint", textContent: "The captain removed you permanently. If you think this is a mistake, please contact the captain." }));
   w.append(c);
 }
 function showRemoved() {
-  recoveryScreen("This device was removed from the list.", "If this is your second phone or browser, paste your personal link below to continue as yourself. Otherwise, ask the admin to allow you back.");
+  recoveryScreen("This device was removed from the list.", "If this is your second phone or browser, paste your personal link below to continue as yourself. Otherwise, ask the captain to allow you back.");
 }
 
 /* ================= trip, travel, food needs, meal plan ================= */
@@ -1314,7 +1314,7 @@ function renderMeals() {
   const sup = supplyList(), meals = state.meals || {}, edit = canPlan(), start = state.trip && state.trip.start;
   let h = `<b>Food supply</b><div class="hint">How many of the ${FOOD_DAYS} days each staple lasts for ${FOOD_PEOPLE} people, from what has been pledged.</div><div class="sup">` +
     sup.map(s => `<span>${esc(s.name)}</span><b style="color:${s.days >= FOOD_DAYS ? "var(--ok)" : s.days >= 7 ? "inherit" : "#b3261e"}">${s.days} of ${FOOD_DAYS} days</b><div class="cover"><i style="width:${100 * s.days / FOOD_DAYS}%"></i></div>`).join("") + `</div>`;
-  h += `<b>Meal plan</b>` + (edit ? `<div class="row2" style="margin:4px 0 6px"><button id="mlSuggest">✨ Suggest a plan from what is covered</button></div>` : `<div class="hint">The admin or the cook fills this in.</div>`);
+  h += `<b>Meal plan</b>` + (edit ? `<div class="row2" style="margin:4px 0 6px"><button id="mlSuggest">✨ Suggest a plan from what is covered</button></div>` : `<div class="hint">The captain or the cook fills this in.</div>`);
   for (let d = 1; d <= FOOD_DAYS; d++) {
     const m = meals["d" + d] || {}, date = start ? (() => { const x = new Date(start + "T00:00"); x.setDate(x.getDate() + d - 1); return x.toLocaleDateString(undefined, { day: "numeric", month: "short" }); })() : "";
     const warn = mealWarnings(d, [m.b, m.l, m.d].filter(Boolean).join(" "), sup);
@@ -1355,7 +1355,7 @@ $("bkFile").onchange = async () => {
   const when = b.savedAt ? new Date(b.savedAt).toLocaleString() : "an unknown time";
   if (!confirm(`Restore the backup saved ${when}?\n\nThis REPLACES everything on the list now (items, ticks, people, trip details, meal plan) with what is in the file.${b.listId && b.listId !== listId ? "\n\nNote: this backup came from a different list." : ""}`)) return;
   const u = {}; BACKUP_KEYS.forEach(k => u[k] = b[k] === undefined ? null : b[k]);
-  u.members = { ...(b.members || {}) }; if (!u.members[uid]) u.members[uid] = { name: myName() || "Admin" };
+  u.members = { ...(b.members || {}) }; if (!u.members[uid]) u.members[uid] = { name: myName() || "Captain" };
   try { await store.patch(u); alert("Restored."); } catch (e) { alert("Restore failed: " + (e && e.message ? e.message : e)); }
 };
 
@@ -1622,7 +1622,7 @@ function renderCoord() {
   const info = $("locInfo"), cs = coordList().map(m => m.name);
   info.style.display = "";
   if (!ok) { info.innerHTML = `<b>Who can see my location?</b><p class="hint" style="margin:4px 0 0">Only the coordinators: ${esc(cs.join(", ") || "none chosen yet")}. Nobody else sees it, and nothing is shared unless you press Start.</p>`; return; }
-  info.innerHTML = `<b>About this page</b><p class="hint" style="margin:4px 0 0">You are a coordinator. Members only appear here while they are sharing, and only their latest point is kept. Coordinators: ${esc(cs.join(", "))}.${isAdmin() ? " As admin you can choose coordinators: on the Packing list page, tap a person's name." : ""}</p>
+  info.innerHTML = `<b>About this page</b><p class="hint" style="margin:4px 0 0">You are a coordinator. Members only appear here while they are sharing, and only their latest point is kept. Coordinators: ${esc(cs.join(", "))}.${isAdmin() ? " As captain you can choose coordinators: on the Packing list page, tap a person's name." : ""}</p>
     <div class="note">A phone browser stops sending location when the phone is locked. A grey or yellow pin means “last seen”, not “missing”. Members should keep the page open, or share live location in WhatsApp or Google Maps as a backup.</div>`;
   if (!box.querySelector("#map")) { // build the map frame once, so the map keeps its zoom while locations update
     box.innerHTML = `<b>📡 Live map</b> <span class="hint" id="cdCount"></span><div id="map"></div><label style="display:flex;gap:8px;align-items:center;margin:6px 0;font-size:.88rem"><input type="checkbox" id="cdSound"> 🔔 Beep and vibrate when someone asks for help</label><div class="row2" style="margin-bottom:6px"><button id="cdTest">Test sound</button><button id="cdNotif" style="display:none">Allow notifications</button></div><div class="row2"><button id="cdFit">Fit everyone</button>${isAdmin() ? '<button id="cdStopAll" class="danger">Stop everyone\'s sharing</button>' : ""}</div><div id="cdList"></div>`;
@@ -1675,8 +1675,8 @@ function renderLocation() {
   updateBar();
   if (state.sections && isCoord()) checkAlerts(); else if ($("alertBar").firstChild) { $("alertBar").textContent = ""; stopAlarm(); }
   if (!state.sections) return;
-  // the admin ended sharing for everyone, or I was removed from sharing
-  if (share.mode && gotLive && Date.now() - share.startedAt > 15000 && !(state.sharing || {})[uid]) { stopSharing("Sharing was ended by the admin."); return; }
+  // the captain ended sharing for everyone, or I was removed from sharing
+  if (share.mode && gotLive && Date.now() - share.startedAt > 15000 && !(state.sharing || {})[uid]) { stopSharing("Sharing was ended by the captain."); return; }
   if (view !== "loc") return;
   renderMine();
   const sig = JSON.stringify([state.locations, state.sharing, (state.members || {}), Math.floor(Date.now() / 30000)]) + isCoord();
@@ -1712,7 +1712,7 @@ function landing() {
   recovery = true;
   const w = document.querySelector(".wrap"); w.textContent = "";
   w.append(Object.assign(document.createElement("h1"), { textContent: "🎒 Plan a trip" }));
-  w.append(Object.assign(document.createElement("p"), { className: "sub", textContent: "Start a shared packing list for your group. You become the owner and can add or remove things for everyone." }));
+  w.append(Object.assign(document.createElement("p"), { className: "sub", textContent: "Start a shared packing list for your group. You become the captain and can add or remove things for everyone." }));
   const trips = myTrips();
   if (trips.length) {
     const c = document.createElement("div"); c.className = "card"; c.append(Object.assign(document.createElement("b"), { textContent: "My trips" }));
