@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%8C%B4%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%8E%92%3C/text%3E%3C/svg%3E">
 <meta name="theme-color" content="#1f6f8b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -133,7 +133,7 @@ button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
 </head>
 <body>
 <div class="wrap">
-  <h1>🌴 Keta Packing List</h1>
+  <h1 id="mainH1">🎒 Keta Packing List</h1>
   <p class="sub">Tick your own box. Everyone else's ticks show up live beside it.</p>
   <div id="alertBar"></div>
   <div id="reqBox"></div>
@@ -166,6 +166,8 @@ button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
       <button id="dlCsv">Download spreadsheet (CSV)</button>
       <button id="dlPrint">Print / save as PDF</button>
     </div>
+    <p class="hint" style="margin:12px 0 6px">Trip name (shown at the top for everyone).</p>
+    <div class="dl"><button id="renameTrip">✏️ Rename this trip</button></div>
     <p class="hint" style="margin:12px 0 6px">Trip dates, meeting point and cost (shown in “Who is travelling how”, and used for the countdown and calendar).</p>
     <div class="dl"><button id="tpEdit">✏️ Edit trip dates &amp; meeting point</button></div>
     <p class="hint" style="margin:12px 0 6px">Backup: save the whole list (items, ticks, people, trip details, meal plan, food needs) to a file, or restore from one.</p>
@@ -245,7 +247,7 @@ button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
     <b>Trip dates &amp; meeting point</b>
     <div class="row"><label class="f">First day<input type="date" id="tpStart"></label><label class="f">Last day<input type="date" id="tpEnd"></label></div>
     <div class="row"><label class="f" style="flex:1">Meeting point<input type="text" id="tpMeet" maxlength="80" placeholder="e.g. Circle bus stop"></label><label class="f">Meet at<input type="time" id="tpMeetTime"></label></div>
-    <label class="f">Destination / address<input type="text" id="tpAddr" maxlength="120" placeholder="Where we are staying in Keta"></label>
+    <label class="f">Destination / address<input type="text" id="tpAddr" maxlength="120" placeholder="Where we are staying"></label>
     <label class="f">Cost per person<input type="text" id="tpCost" maxlength="60" placeholder="e.g. GH₵ 1,200"></label>
     <div class="row"><button type="button" class="primary" id="tpSave">Save</button><button type="button" id="tpCancel">Cancel</button></div>
   </div>
@@ -333,10 +335,12 @@ const clean = v => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
 let listId = clean(params.get("list")) || clean((() => { try { return localStorage.getItem("keta-last-list"); } catch { return ""; } })());
 const isStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const needOpen = !listId && isStandalone; // installed app with no saved list (e.g. iPhone): ask for the link instead of making a new list
-if (!listId) {
-  listId = "keta-" + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
-}
-if (!needOpen) try { localStorage.setItem("keta-last-list", listId); } catch {}
+const needLanding = !listId && !isStandalone; // bare address: show "Plan a trip"
+if (!listId) listId = "landing";
+if (!needOpen && !needLanding) try { localStorage.setItem("keta-last-list", listId); } catch {}
+const newId0 = () => "trip-" + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
+const myTrips = () => { try { return JSON.parse(localStorage.getItem("keta-trips") || "[]").filter(t => t && t.id); } catch { return []; } };
+const saveTrip = (id, title) => { try { const a = myTrips().filter(t => t.id !== id); a.unshift({ id, title: title || "" }); localStorage.setItem("keta-trips", JSON.stringify(a.slice(0, 30))); } catch {} };
 const uidKey = "keta-uid", nameKey = "keta-name";
 const adminKey = "keta-admin-" + listId, adminAtKey = "keta-adminAt-" + listId, copiedKey = "keta-copied-" + listId;
 
@@ -392,6 +396,12 @@ function baseSeed() {
     sections[sid] = { name, order: si, kind, public: kind === "food" };
     list.forEach(text => { items["i" + String(++n).padStart(3, "0")] = { text, section: sid, order: n }; });
   });
+  return { sections, items };
+}
+function genericSeed() { // a fresh trip: just the things every traveller needs, visible to everyone from the start
+  const a = baseSeed(), sections = {}, items = {};
+  Object.entries(a.sections).forEach(([k, v]) => { if (v.kind === "personal") sections[k] = { ...v, public: true }; });
+  Object.entries(a.items).forEach(([k, v]) => { if (sections[v.section]) items[k] = v; });
   return { sections, items };
 }
 function gearSeed(from = 0) {
@@ -473,12 +483,12 @@ const store = {
   sub: cb => backend.sub(cb),
   peek: () => backend.read(),
   patch: u => backend.patch(u),
-  async init(id, name, access) {
+  async init(id, name, access, title) {
     const d = await backend.read(); const u = {}; let admin = null;
-    if (!d.sections) { // brand-new list: this person is the admin
-      const a = baseSeed(), g = gearSeed();
+    if (!d.sections) { // brand-new list: this person is the owner and admin
       admin = { code: newCode() }; admin.hash = await sha256(admin.code);
-      Object.assign(u, { sections: { ...a.sections, ...g.sections }, items: { ...a.items, ...g.items }, owner: id, adminHash: admin.hash, version: 3, gearSeeded: true, waterSeeded: true });
+      if (title) { const a = genericSeed(); Object.assign(u, { sections: a.sections, items: a.items, title, owner: id, adminHash: admin.hash, version: 3, gearSeeded: true, waterSeeded: true }); }
+      else { const a = baseSeed(), g = gearSeed(); Object.assign(u, { sections: { ...a.sections, ...g.sections }, items: { ...a.items, ...g.items }, owner: id, adminHash: admin.hash, version: 3, gearSeeded: true, waterSeeded: true }); }
     } else {
       if (d.blocked && d.blocked[id]) return { removed: true, blocked: true };
       if (d.removed && d.removed[id]) return { removed: true };
@@ -497,6 +507,7 @@ const store = {
   async pledge(iid, who, pl, mode) { return backend.tx(`items/${iid}/pledges`, cur => applyPledge(cur, who, pl, mode)); },
   addItem: (iid, o) => backend.patch({ [`items/${iid}`]: o }),
   delItem: iid => backend.patch({ [`items/${iid}`]: null }),
+  setTitle: t => backend.patch({ title: t }),
   hide: (kind, id, who) => backend.patch({ [`${kind}s/${id}/hiddenBy/${who}`]: true }),
   addSection: (sid, o) => backend.patch({ [`sections/${sid}`]: o }),
   delSection: (sid, itemIds) => { const u = { [`sections/${sid}`]: null }; itemIds.forEach(i => u[`items/${i}`] = null); return backend.patch(u); },
@@ -521,7 +532,11 @@ const store = {
 
 /* ================= UI helpers ================= */
 const $ = id => document.getElementById(id);
-let state = {}, adminOk = false, recovery = false; const drafts = {};
+let state = {}, adminOk = false, recovery = false;
+const tripName = () => state.title || "Keta Trip";
+const heading = () => state.title ? "🎒 " + state.title : "🎒 Keta Packing List";
+const fileBase = () => tripName().replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Trip";
+function applyTitle() { if (!state.title) return; const h = document.getElementById("mainH1"); if (h && !recovery) h.textContent = heading(); baseTitle = state.title; document.title = state.title; } const drafts = {};
 const myName = () => localStorage.getItem(nameKey) || "";
 const isAdmin = () => adminOk;
 $("banner").innerHTML = live ? "" : '<div class="banner"><b>Demo mode.</b> Changes stay in this browser only. Add your Firebase details to <code>config.js</code> to share the list (see README).</div>';
@@ -780,7 +795,7 @@ function render() {
   if (recovery) return;
   if (state.blocked && state.blocked[uid]) { showBlocked(); return; }
   if (state.removed && state.removed[uid]) { showRemoved(); return; }
-  renderNotices();
+  applyTitle(); renderNotices();
   $("adminTools").style.display = isAdmin() ? "" : "none";
   const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.draft : null;
   const mem = members(), admin = isAdmin();
@@ -869,6 +884,7 @@ function render() {
     del.onclick = async () => {
       const inSec = allItems.filter(i => i.section === s.id);
       if (s.private) { if (confirm(`Delete your private section "${s.name}"${inSec.length ? ` and its ${inSec.length} items` : ""}?`)) store.delSection(s.id, inSec.map(i => i.id)); return; }
+      if (!isAdmin()) { if (confirm(`Remove "${s.name}" from your list? (Only you won't see it. Everyone else keeps it.)`)) store.hide("section", s.id, uid); return; }
       const c = await ask(`Remove "${s.name}"${inSec.length ? ` (${inSec.length} items)` : ""}`, "Remove for everyone", "Remove just for me");
       if (c === "all") store.delSection(s.id, inSec.map(i => i.id)); else if (c === "me") store.hide("section", s.id, uid);
     };
@@ -917,6 +933,7 @@ function render() {
       const x = document.createElement("button"); x.className = "x"; x.title = "Remove item"; x.textContent = "✕";
       x.onclick = async () => {
         if (it.private) { if (confirm(`Delete this private item "${it.text}"?`)) store.delItem(it.id); return; }
+        if (!isAdmin()) { store.hide("item", it.id, uid); return; }
         const c = await ask(`Remove "${it.text}"`, "Remove for everyone", "Remove just for me");
         if (c === "all") store.delItem(it.id); else if (c === "me") store.hide("item", it.id, uid);
       };
@@ -968,7 +985,7 @@ function render() {
     const go = async () => {
       const v = inp.value.trim(); if (!v) return;
       let priv = s.private || null;
-      if (!priv) { const c = await ask(`Add "${v}"`, "Add for everyone", "Add just for me"); if (!c) return; if (c === "me") priv = uid; }
+      if (!priv) { if (!isAdmin()) priv = uid; else { const c = await ask(`Add "${v}"`, "Add for everyone", "Add just for me"); if (!c) return; if (c === "me") priv = uid; } }
       drafts[s.id] = ""; inp.value = "";
       const o = { text: v, section: s.id, order: Date.now() }; if (priv) o.private = priv;
       store.addItem(newId("i"), o);
@@ -981,9 +998,10 @@ function render() {
   try { renderExtras(); } catch (e) { console.error(e); }
 }
 
+$("renameTrip").onclick = () => { const v = (prompt("Trip name", tripName()) || "").trim().slice(0, 50); if (v) { store.setTitle(v); saveTrip(listId, v); } };
 $("addsec").onclick = async () => {
   const v = $("newsec").value.trim(); if (!v) return;
-  const c = await ask(`Add section "${v}"`, "Add for everyone", "Add just for me"); if (!c) return;
+  const c = isAdmin() ? await ask(`Add section "${v}"`, "Add for everyone", "Add just for me") : "me"; if (!c) return;
   $("newsec").value = "";
   const o = { name: v, order: Date.now(), kind: "custom" }; if (c === "me") o.private = uid; else o.public = true;
   store.addSection(newId("s"), o);
@@ -1023,10 +1041,10 @@ function summaryHtml() {
   const byPerson = {}; rows.forEach(r => r.entries.forEach(e => (byPerson[e.person] ||= []).push({ list: r.list, item: r.item, what: e.what })));
   const lists = [...new Set(rows.map(r => r.list))];
   const date = new Date().toLocaleString();
-  let h = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Keta Trip Summary</title><style>
+  let h = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${esc(tripName())} Summary</title><style>
 body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1d2a3a}h1{color:#1f6f8b}h2{color:#1f6f8b;border-bottom:1px solid #ccc;padding-bottom:2px;margin-top:22px}h3{margin:14px 0 4px}
 table{border-collapse:collapse;width:100%;margin:4px 0 10px}th,td{border:1px solid #bbb;padding:4px 7px;text-align:left;vertical-align:top;font-size:10.5pt}th{background:#e8f1f5}.none{color:#a33}</style></head><body>
-<h1>Keta Trip: who is bringing what</h1><p>Generated ${esc(date)}. People on the list: ${esc(people.join(", ") || "none yet")}.</p>
+<h1>${esc(tripName())}: who is bringing what</h1><p>Generated ${esc(date)}. People on the list: ${esc(people.join(", ") || "none yet")}.</p>
 <h2>Part 1: By person</h2>`;
   people.forEach(p => {
     const r = byPerson[p] || [];
@@ -1054,8 +1072,8 @@ function download(name, text, type) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
-$("dlDoc").onclick = () => download("Keta_Trip_Who_Brings_What.doc", summaryHtml(), "application/msword");
-$("dlCsv").onclick = () => download("Keta_Trip_Who_Brings_What.csv", summaryCsv(), "text/csv;charset=utf-8");
+$("dlDoc").onclick = () => download(fileBase() + "_Who_Brings_What.doc", summaryHtml(), "application/msword");
+$("dlCsv").onclick = () => download(fileBase() + "_Who_Brings_What.csv", summaryCsv(), "text/csv;charset=utf-8");
 $("dlPrint").onclick = () => { const w = window.open("", "_blank"); if (!w) { alert("Please allow pop-ups for this site to print."); return; } w.document.write(summaryHtml()); w.document.close(); w.focus(); setTimeout(() => w.print(), 400); };
 
 /* ================= removed / recovery screen ================= */
@@ -1063,7 +1081,7 @@ function recoveryScreen(title, text, anyLink) {
   if (recovery) return; recovery = true;
   document.querySelector(".wrap").innerHTML = "";
   const w = document.querySelector(".wrap");
-  w.append(Object.assign(document.createElement("h1"), { textContent: "🌴 Keta Packing List" }));
+  w.append(Object.assign(document.createElement("h1"), { textContent: heading() }));
   const c = document.createElement("div"); c.className = "card";
   c.append(Object.assign(document.createElement("b"), { textContent: title }));
   c.append(Object.assign(document.createElement("p"), { className: "hint", textContent: text }));
@@ -1079,7 +1097,7 @@ function recoveryScreen(title, text, anyLink) {
 function showBlocked() {
   if (recovery) return; recovery = true;
   const w = document.querySelector(".wrap"); w.textContent = "";
-  w.append(Object.assign(document.createElement("h1"), { textContent: "🌴 Keta Packing List" }));
+  w.append(Object.assign(document.createElement("h1"), { textContent: heading() }));
   const c = document.createElement("div"); c.className = "card";
   c.append(Object.assign(document.createElement("b"), { textContent: "You were removed from this list." }));
   c.append(Object.assign(document.createElement("p"), { className: "hint", textContent: "The admin removed you permanently. If you think this is a mistake, please contact the admin." }));
@@ -1114,9 +1132,9 @@ function renderExtras() { renderTrip(); renderTravel(); renderRequests(); render
 function tripCountdown(t) {
   if (!t.start) return "";
   const d = daysTo(t.start), e = t.end ? daysTo(t.end) : null;
-  if (e !== null && e < 0) return "The trip is over. We hope it was wonderful! 🌴";
+  if (e !== null && e < 0) return "The trip is over. We hope it was wonderful! 🎒";
   if (d === null) return "";
-  return d > 1 ? `${d} days to go` : d === 1 ? "Tomorrow! 🎒" : d === 0 ? "Today is the day! 🎉" : "We're on the trip! 🌴";
+  return d > 1 ? `${d} days to go` : d === 1 ? "Tomorrow! 🎒" : d === 0 ? "Today is the day! 🎉" : "We're on the trip! 🎒";
 }
 function renderTrip() {
   const box = $("tripCard"); if (!state.sections || busy(box)) return;
@@ -1143,16 +1161,16 @@ function addToCalendar() {
   const ics = v => String(v || "").replace(/[\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
   const day = (d, add = 0) => { const x = new Date(d + "T00:00"); x.setDate(x.getDate() + add); return x.getFullYear() + String(x.getMonth() + 1).padStart(2, "0") + String(x.getDate()).padStart(2, "0"); };
   const stamp = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
-  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Keta trip//EN",
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Trip planner//EN",
     "BEGIN:VEVENT", `UID:keta-${listId}-trip@keta`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${day(t.start)}`, `DTEND;VALUE=DATE:${day(t.end || t.start, 1)}`,
-    "SUMMARY:Keta trip 🌴", `LOCATION:${ics(t.addr)}`, `DESCRIPTION:${ics([t.meet && "Meet: " + t.meet + (t.meetTime ? " at " + t.meetTime : ""), t.notes].filter(Boolean).join("\n"))}`, "END:VEVENT"];
+    "SUMMARY:" + ics(tripName()), `LOCATION:${ics(t.addr)}`, `DESCRIPTION:${ics([t.meet && "Meet: " + t.meet + (t.meetTime ? " at " + t.meetTime : ""), t.notes].filter(Boolean).join("\n"))}`, "END:VEVENT"];
   const tr = (state.travel || {})[uid];
   if (tr && tr.date) {
     const hhmm = (tr.time || "08:00").replace(":", "") + "00";
     L.push("BEGIN:VEVENT", `UID:keta-${listId}-${uid}-depart@keta`, `DTSTAMP:${stamp}`, `DTSTART:${day(tr.date)}T${hhmm}`, `DURATION:PT1H`, `SUMMARY:My departure to Keta (${ics(modeLabel(tr.mode))})`, `LOCATION:${ics(tr.from)}`, "END:VEVENT");
   }
   L.push("END:VCALENDAR");
-  download("Keta_Trip.ics", L.join("\r\n"), "text/calendar");
+  download(fileBase() + ".ics", L.join("\r\n"), "text/calendar");
 }
 
 /* ---- travel plans ---- */
@@ -1228,7 +1246,7 @@ function renderRequests() {
   if (box.dataset.sig === sig) return; box.dataset.sig = sig; box.textContent = "";
   asks.forEach(a => {
     const r = tr[a], when = [r.date ? fmtDate(r.date) : "", r.time || ""].filter(Boolean).join(" at "), n = document.createElement("div"); n.className = "notice";
-    const sp = document.createElement("span"); sp.textContent = `🧳 ${mem[a].name} says they are travelling with you (${modeLabel(r.mode)}${when ? ", " + when : ""}${r.from ? ", from " + r.from : ""}). Is that right?`;
+    const sp = document.createElement("span"); sp.textContent = `🎒 ${mem[a].name} says they are travelling with you (${modeLabel(r.mode)}${when ? ", " + when : ""}${r.from ? ", from " + r.from : ""}). Is that right?`;
     const yes = document.createElement("button"); yes.className = "primary"; yes.textContent = "Yes, confirm";
     const no = document.createElement("button"); no.textContent = "No";
     yes.onclick = () => backend.patch({ [`travelOk/${uid}/${a}`]: true }); no.onclick = () => backend.patch({ [`travelOk/${uid}/${a}`]: false });
@@ -1312,7 +1330,7 @@ function remindDialog() {
   const r = readiness(), t = state.trip || {}, cd = tripCountdown(t);
   const head = { ready: "We look ready to go ✅", almost: "Almost there 🟡", notyet: "Not ready yet 🔴" }[r.verdict];
   const todo = [...r.blockers, ...r.tips].filter(x => !/Trip dates|expected people/.test(x)).slice(0, 8);
-  const L = ["🌴 Keta trip reminder", cd && `⏳ ${cd}`, t.start && `📅 ${fmtDate(t.start)}${t.end ? " to " + fmtDate(t.end) : ""}`, t.meet && `📍 Meet: ${t.meet}${t.meetTime ? " at " + t.meetTime : ""}`, "",
+  const L = ["🎒 " + tripName() + " reminder", cd && `⏳ ${cd}`, t.start && `📅 ${fmtDate(t.start)}${t.end ? " to " + fmtDate(t.end) : ""}`, t.meet && `📍 Meet: ${t.meet}${t.meetTime ? " at " + t.meetTime : ""}`, "",
     `Status: ${head} (${Math.round(r.overall * 100)}% ready)`, todo.length ? "Still needed:" : "", ...todo.map(x => "• " + x), "",
     "Please tick your list, add what you're bringing and your travel plan:", shareUrl()].filter(x => x !== undefined && x !== false && x !== null);
   $("rmText").value = L.join("\n").replace(/\n{3,}/g, "\n\n");
@@ -1327,13 +1345,13 @@ const BACKUP_KEYS = ["sections", "items", "members", "trip", "travel", "travelOk
 $("bkSave").onclick = () => {
   const o = { _type: "keta-backup", _v: 1, listId, savedAt: new Date().toISOString() };
   BACKUP_KEYS.forEach(k => { if (state[k] !== undefined) o[k] = state[k]; });
-  download(`Keta_List_Backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(o, null, 2), "application/json");
+  download(`${fileBase()}_Backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(o, null, 2), "application/json");
 };
 $("bkLoad").onclick = () => $("bkFile").click();
 $("bkFile").onchange = async () => {
   const f = $("bkFile").files[0]; $("bkFile").value = ""; if (!f) return;
   let b; try { b = JSON.parse(await f.text()); } catch { alert("That file could not be read."); return; }
-  if (!b || b._type !== "keta-backup" || !b.sections || !b.items) { alert("That is not a Keta list backup."); return; }
+  if (!b || b._type !== "keta-backup" || !b.sections || !b.items) { alert("That is not a trip list backup."); return; }
   const when = b.savedAt ? new Date(b.savedAt).toLocaleString() : "an unknown time";
   if (!confirm(`Restore the backup saved ${when}?\n\nThis REPLACES everything on the list now (items, ticks, people, trip details, meal plan) with what is in the file.${b.listId && b.listId !== listId ? "\n\nNote: this backup came from a different list." : ""}`)) return;
   const u = {}; BACKUP_KEYS.forEach(k => u[k] = b[k] === undefined ? null : b[k]);
@@ -1345,10 +1363,10 @@ $("bkFile").onchange = async () => {
 /* A web page can only read the phone's location while it is open on screen. It cannot keep going when the phone is locked
    (iPhone) or the browser is put to sleep (Android). So this page shares while it is open, and says so plainly. */
 let gotLive = false, view = "list";
-const baseTitle = document.title;
+var baseTitle = document.title;
 const SHARE = {
   journey: { label: "Journey Mode", icon: "🚗", hours: 12, minMs: 15000, heartbeatMs: 60000, minDist: 30, high: true,
-    blurb: "For the trip to and from Keta.", cadence: "about every minute while you are moving, less when you are standing still." },
+    blurb: "For the trip there and back.", cadence: "about every minute while you are moving, less when you are standing still." },
   ministry: { label: "Ministry Mode", icon: "🎒", hours: 8, minMs: 60000, heartbeatMs: 300000, minDist: 60, high: false,
     blurb: "For Field Ministry. Check in or ask for help.", cadence: "every few minutes, using the phone's low-power location." },
 };
@@ -1690,7 +1708,35 @@ addEventListener("online", setOffline); addEventListener("offline", setOffline);
 if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 /* ================= start ================= */
+function landing() {
+  recovery = true;
+  const w = document.querySelector(".wrap"); w.textContent = "";
+  w.append(Object.assign(document.createElement("h1"), { textContent: "🎒 Plan a trip" }));
+  w.append(Object.assign(document.createElement("p"), { className: "sub", textContent: "Start a shared packing list for your group. You become the owner and can add or remove things for everyone." }));
+  const trips = myTrips();
+  if (trips.length) {
+    const c = document.createElement("div"); c.className = "card"; c.append(Object.assign(document.createElement("b"), { textContent: "My trips" }));
+    trips.forEach(t => { const a = document.createElement("a"); a.href = "?list=" + encodeURIComponent(t.id); a.textContent = "🎒 " + (t.title || t.id); a.style.cssText = "display:block;padding:8px 0"; c.append(a); });
+    w.append(c);
+  }
+  const c = document.createElement("div"); c.className = "card";
+  c.append(Object.assign(document.createElement("b"), { textContent: "Start a new trip" }));
+  const tin = Object.assign(document.createElement("input"), { type: "text", id: "lpTitle", maxLength: 50, placeholder: "Trip name (e.g. Beach weekend)" });
+  const nin = Object.assign(document.createElement("input"), { type: "text", id: "lpName", maxLength: 20, placeholder: "Your name", value: localStorage.getItem(nameKey) || "" });
+  [tin, nin].forEach(i => { i.style.cssText = "width:100%;margin-top:8px"; });
+  const go = Object.assign(document.createElement("button"), { className: "primary", id: "lpGo", textContent: "Create the trip" }); go.style.marginTop = "10px";
+  go.onclick = () => {
+    const t = tin.value.trim(), n = nin.value.trim(); if (!t || !n) { (t ? nin : tin).focus(); return; }
+    const id = newId0();
+    try { localStorage.setItem(nameKey, n); localStorage.setItem("keta-newtitle-" + id, t); localStorage.setItem("keta-last-list", id); } catch {}
+    saveTrip(id, t); location.href = "?list=" + id;
+  };
+  c.append(tin, nin, go); w.append(c);
+  const j = document.createElement("div"); j.className = "card"; j.append(Object.assign(document.createElement("b"), { textContent: "Were you sent a link?" }), Object.assign(document.createElement("p"), { className: "hint", textContent: "Just open the link your friend sent you. Nothing to do here." }));
+  w.append(j);
+}
 async function start() {
+  if (needLanding) { landing(); return; }
   if (needOpen) { recoveryScreen("Open your list", "This shortcut doesn't have your list saved yet. Paste your personal link once (best, so you stay the same person), or the list link you were sent. After that it opens straight to your list.", true); return; }
   let name = localStorage.getItem(nameKey);
   if (!name) {
@@ -1726,9 +1772,12 @@ async function start() {
     }
   });
   let r;
-  try { r = await store.init(uid, name, linkAccess); }
+  let newTitle = ""; try { newTitle = localStorage.getItem("keta-newtitle-" + listId) || ""; } catch {}
+  try { r = await store.init(uid, name, linkAccess, newTitle); }
   catch (e) { console.warn("Could not reach the server yet", e); $("offlineBar").style.display = ""; return; }
   if (r.removed) { r.blocked ? showBlocked() : showRemoved(); return; }
+  try { localStorage.removeItem("keta-newtitle-" + listId); } catch {}
+  saveTrip(listId, state.title || newTitle || "Keta Packing List");
   if (r.admin) {
     localStorage.setItem(adminKey, r.admin.code);
     localStorage.setItem(adminAtKey, String(Date.now() + 5));
