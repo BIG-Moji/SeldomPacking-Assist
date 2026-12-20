@@ -7,10 +7,10 @@
 <meta name="theme-color" content="#1f6f8b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Keta List">
+<meta name="apple-mobile-web-app-title" content="Packing Assist">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>Keta Packing List</title>
+<title>Seldom Packing Assist</title>
 <style>
 :root{--bg:#f7f5f0;--card:#fff;--ink:#1d2a3a;--mute:#6b7685;--line:#e4e0d6;--accent:#1f6f8b;--me:#1f6f8b;--other:#d9822b;--ok:#2f8f5b}
 @media (prefers-color-scheme:dark){:root{--bg:#12171d;--card:#1a212a;--ink:#e8ecf1;--mute:#93a0b0;--line:#2a3340;--accent:#5ab4d1;--me:#5ab4d1;--other:#f0a35a;--ok:#5fc08a}}
@@ -133,7 +133,7 @@ button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
 </head>
 <body>
 <div class="wrap">
-  <h1 id="mainH1">🎒 Keta Packing List</h1>
+  <h1 id="mainH1">🎒 Seldom Packing Assist</h1>
   <p class="sub">Tick your own box. Everyone else's ticks show up live beside it.</p>
   <div id="alertBar"></div>
   <div id="reqBox"></div>
@@ -534,9 +534,9 @@ const store = {
 const $ = id => document.getElementById(id);
 let state = {}, adminOk = false, recovery = false;
 const tripName = () => state.title || "Keta Trip";
-const heading = () => state.title ? "🎒 " + state.title : "🎒 Keta Packing List";
+const heading = () => state.title ? "🎒 " + state.title : state.sections ? "🎒 Keta Packing List" : "🎒 Seldom Packing Assist";
 const fileBase = () => tripName().replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Trip";
-function applyTitle() { if (!state.title) return; const h = document.getElementById("mainH1"); if (h && !recovery) h.textContent = heading(); baseTitle = state.title; document.title = state.title; } const drafts = {};
+function applyTitle() { if (!state.sections) return; const h = document.getElementById("mainH1"); if (h && !recovery) h.textContent = heading(); const t = state.title || "Keta Packing List"; baseTitle = t; document.title = t; } const drafts = {};
 const myName = () => localStorage.getItem(nameKey) || "";
 const isAdmin = () => adminOk;
 $("banner").innerHTML = live ? "" : '<div class="banner"><b>Demo mode.</b> Changes stay in this browser only. Add your Firebase details to <code>config.js</code> to share the list (see README).</div>';

@@ -1,6 +1,6 @@
 {
-  "name": "Keta Packing List",
-  "short_name": "Keta List",
+  "name": "Seldom Packing Assist",
+  "short_name": "Packing Assist",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

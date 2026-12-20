@@ -1,5 +1,5 @@
 // Keeps the app opening when the signal is bad: network first, saved copy as backup.
-const V = "keta-v3";
+const V = "keta-v4";
 const SHELL = ["./", "index.html", "config.js", "manifest.json", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "leaflet.js", "leaflet.css"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(V).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
