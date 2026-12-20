@@ -1736,7 +1736,7 @@ if (!standalone) { // always show how to install by hand, in case the browser do
     : "To install on a computer: click the install icon at the right end of the address bar, or open the browser menu and choose “Install”.";
   $("installHelp").style.display = "";
 }
-const setOffline = () => { $("offlineBar").style.display = navigator.onLine ? "none" : ""; };
+const setOffline = () => { const b = $("offlineBar"); if (b) b.style.display = navigator.onLine ? "none" : ""; };
 addEventListener("online", setOffline); addEventListener("offline", setOffline); setOffline();
 if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
 
@@ -1756,7 +1756,13 @@ async function ownerRegister(s) { // every trip adds itself to the owner's overv
 }
 function showClosed() {
   recovery = true; const w = document.querySelector(".wrap"); w.textContent = "";
-  w.append(mk("h1", { textContent: "🎒 Seldom Packing Assist" }), mk("div", { className: "card" }, mk("b", { textContent: "This trip has been closed." }), mk("p", { className: "hint", textContent: "The owner closed this list. Please ask your captain for a new link." })));
+  try { // forget the closed trip on this phone so the app opens to "My trips" next time
+    if (localStorage.getItem("keta-last-list") === listId) localStorage.removeItem("keta-last-list");
+    localStorage.setItem("keta-trips", JSON.stringify(myTrips().filter(t => t.id !== listId)));
+    P.patch({ [`userTrips/${uid}/${listId}`]: null }).catch(() => {});
+  } catch {}
+  const go = mk("a", { href: location.pathname + "?home=1", className: "pill", textContent: "🎒 My trips & start a new trip" }); go.style.marginTop = "10px";
+  w.append(mk("h1", { textContent: "🎒 Seldom Packing Assist" }), mk("div", { className: "card" }, mk("b", { textContent: "This trip has been closed." }), mk("p", { className: "hint", textContent: "The captain closed this list. You can open one of your other trips, or start a new one. If you expected this trip to still be here, ask your captain for a new link." }), go));
 }
 function linkBox(host, label, url) {
   const box = mk("div", { className: "card" }); box.style.background = "#eef6f9";
@@ -1941,7 +1947,10 @@ function landing() {
     saveTrip(id, t); location.href = "?list=" + id;
   };
   c.append(tin, nin, go); w.append(c);
-  const j = document.createElement("div"); j.className = "card"; j.append(Object.assign(document.createElement("b"), { textContent: "Were you sent a link?" }), Object.assign(document.createElement("p"), { className: "hint", textContent: "Just open the link your friend sent you. Nothing to do here." }));
+  const j = mk("div", { className: "card" }), pin = mk("input", { type: "text", id: "lpPaste", placeholder: "Paste your list link or personal link" }), perr = mk("div", { className: "err" });
+  pin.style.cssText = "width:100%;margin-top:8px";
+  j.append(mk("b", { textContent: "Were you sent a link?" }), mk("p", { className: "hint", textContent: "Open it from your messages, or paste it here (best for the installed app)." }), pin, perr,
+    btn("Open", () => { try { const u = new URL(pin.value.replace(/\s+/g, "")); if (!clean(u.searchParams.get("list"))) throw 0; location.href = u.toString(); } catch { perr.textContent = "That doesn't look like a list link. It should contain “list=”."; } }, "primary"));
   w.append(j);
   const ol = mk("a", { href: "?owner=1", id: "ownerLink", textContent: "Owner login" }); ol.style.cssText = "display:block;text-align:center;font-size:12px;color:#8a979f;margin:14px 0";
   w.append(ol);
@@ -1949,7 +1958,8 @@ function landing() {
 async function start() {
   if (needOwner) { await ownerConsole(); return; }
   if (needLanding) { landing(); return; }
-  if (needOpen) { recoveryScreen("Open your list", "This shortcut doesn't have your list saved yet. Paste your personal link once (best, so you stay the same person), or the list link you were sent. After that it opens straight to your list.", true); return; }
+  if (needOpen) { landing(); return; }
+  if (false) { recoveryScreen("Open your list", "This shortcut doesn't have your list saved yet. Paste your personal link once (best, so you stay the same person), or the list link you were sent. After that it opens straight to your list.", true); return; }
   let name = localStorage.getItem(nameKey);
   if (!name) {
     const dlg = $("nameDlg"); dlg.showModal();
@@ -1969,7 +1979,11 @@ async function start() {
     try { const c = JSON.parse(localStorage.getItem("keta-cache-" + listId) || "null"); if (c && c.sections) { state = c; const k = localStorage.getItem(adminKey); adminOk = !!(k && c.adminHash && (await sha256(k)) === c.adminHash); render(); } } catch {}
   }
   let lastRest = "";
+  let hadSections = false;
   store.sub(async s => {
+    if (s.sections) hadSections = true;
+    else if (hadSections) { showClosed(); return; } // the captain or owner deleted this trip while it was open
+    if (recovery) return;
     state = s; gotLive = true;
     const { locations: _l, sharing: _sh, ...rest } = s, restJson = JSON.stringify(rest);
     const c = localStorage.getItem(adminKey);
@@ -1987,7 +2001,7 @@ async function start() {
   try { if (await P.get("platform/deleted/" + listId)) { showClosed(); return; } } catch {}
   let newTitle = ""; try { newTitle = localStorage.getItem("keta-newtitle-" + listId) || ""; } catch {}
   try { r = await store.init(uid, name, linkAccess, newTitle); }
-  catch (e) { console.warn("Could not reach the server yet", e); $("offlineBar").style.display = ""; return; }
+  catch (e) { console.warn("Could not reach the server yet", e); if ($("offlineBar")) $("offlineBar").style.display = ""; return; }
   if (r.removed) { r.blocked ? showBlocked() : showRemoved(); return; }
   try { localStorage.removeItem("keta-newtitle-" + listId); } catch {}
   saveTrip(listId, state.title || newTitle || "Keta Packing List");
