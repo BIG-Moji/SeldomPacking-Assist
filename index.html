@@ -158,6 +158,7 @@ button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
   <details class="card" id="travelBox" data-k="travel"><summary>✈️ Who is travelling how</summary><div class="inner"></div></details>
   <details class="card" id="mealBox" data-k="meal"><summary>🍽 Meal plan &amp; food supply</summary><div class="inner"></div></details>
   <details class="card" id="needsBox" data-k="needs" style="display:none"><summary>🥗 Food needs &amp; allergies</summary><div class="inner"></div></details>
+  <div class="card" id="tripsCard"><a id="tripsLink" href="?home=1">🎒 My trips &amp; start a new trip</a></div>
   <div class="card" id="adminTools" style="display:none">
     <b>Captain tools</b>
     <p class="hint" style="margin:4px 0 8px">Download everything people say they will bring: by person and by list.</p>
@@ -332,12 +333,14 @@ import { FIREBASE_CONFIG } from "./config.js";
 const params = new URLSearchParams(location.search);
 // Links often pick up stray spaces or line breaks (%0A) when copied or pasted in chats. Keep only safe characters.
 const clean = v => String(v || "").replace(/[^A-Za-z0-9_-]/g, "");
-let listId = clean(params.get("list")) || clean((() => { try { return localStorage.getItem("keta-last-list"); } catch { return ""; } })());
+const wantHome = (params.get("home") === "1" || params.get("owner") === "1") && !params.get("list");
+let listId = clean(params.get("list")) || (wantHome ? "" : clean((() => { try { return localStorage.getItem("keta-last-list"); } catch { return ""; } })()));
 const isStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-const needOpen = !listId && isStandalone; // installed app with no saved list (e.g. iPhone): ask for the link instead of making a new list
-const needLanding = !listId && !isStandalone; // bare address: show "Plan a trip"
+const needOpen = !listId && isStandalone && !wantHome && params.get("owner") !== "1"; // installed app with no saved list (e.g. iPhone): ask for the link instead of making a new list
+const needOwner = params.get("owner") === "1" && !params.get("list");
+const needLanding = !listId && !needOwner && (!isStandalone || wantHome); // bare address: show "Plan a trip"
 if (!listId) listId = "landing";
-if (!needOpen && !needLanding) try { localStorage.setItem("keta-last-list", listId); } catch {}
+if (!needOpen && !needLanding && !needOwner) try { localStorage.setItem("keta-last-list", listId); } catch {}
 const newId0 = () => "trip-" + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
 const myTrips = () => { try { return JSON.parse(localStorage.getItem("keta-trips") || "[]").filter(t => t && t.id); } catch { return []; } };
 const saveTrip = (id, title) => { try { const a = myTrips().filter(t => t.id !== id); a.unshift({ id, title: title || "" }); localStorage.setItem("keta-trips", JSON.stringify(a.slice(0, 30))); } catch {} };
@@ -417,7 +420,7 @@ const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slic
 
 /* ================= storage backends ================= */
 const live = FIREBASE_CONFIG && FIREBASE_CONFIG.databaseURL && !FIREBASE_CONFIG.databaseURL.includes("YOUR-");
-let backend;
+let P, backend;
 function setPath(obj, path, val) {
   const k = path.split("/"); let o = obj;
   for (let i = 0; i < k.length - 1; i++) { if (typeof o[k[i]] !== "object" || o[k[i]] === null) o[k[i]] = {}; o = o[k[i]]; }
@@ -435,12 +438,18 @@ if (live) {
     patch: u => update(ref(db, root), u),
     tx: async (path, fn) => (await runTransaction(ref(db, `${root}/${path}`), cur => fn(cur === undefined ? null : cur))).committed,
   };
+  P = { get: async p => (await get(ref(db, p))).val(), patch: u => update(ref(db), u) }; // whole-database access (owner console, trip registry)
 } else {
   const key = "keta-demo-" + listId;
   const read = () => JSON.parse(localStorage.getItem(key) || "{}");
   let cb = () => {}; const fire = () => cb(read());
   const write = d => { localStorage.setItem(key, JSON.stringify(d)); fire(); };
   addEventListener("storage", e => { if (e.key === key) fire(); });
+  const rootKey = "keta-demo-root", split = path => { const m = path.match(/^lists\/([^/]+)(?:\/(.*))?$/); return m ? ["keta-demo-" + m[1], m[2] || ""] : [rootKey, path]; };
+  P = {
+    get: async path => { const [k, sub] = split(path), d = JSON.parse(localStorage.getItem(k) || "{}"); if (!sub) return Object.keys(d).length ? d : null; const v = getPath(d, sub); return v === undefined ? null : v; },
+    patch: async u => { const docs = {}; Object.entries(u).forEach(([path, v]) => { const [k, sub] = split(path); if (!sub) { docs[k] = v === null ? null : v; return; } if (docs[k] === undefined) docs[k] = JSON.parse(localStorage.getItem(k) || "{}"); if (docs[k] === null) docs[k] = {}; setPath(docs[k], sub, v); }); Object.entries(docs).forEach(([k, d]) => { if (d === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(d)); }); fire(); },
+  };
   backend = {
     sub: f => { cb = f; fire(); },
     read: async () => read(),
@@ -998,7 +1007,7 @@ function render() {
   try { renderExtras(); } catch (e) { console.error(e); }
 }
 
-$("renameTrip").onclick = () => { const v = (prompt("Trip name", tripName()) || "").trim().slice(0, 50); if (v) { store.setTitle(v); saveTrip(listId, v); } };
+$("renameTrip").onclick = () => { const v = (prompt("Trip name", tripName()) || "").trim().slice(0, 50); if (v) { store.setTitle(v); saveTrip(listId, v); P.patch({ ["registry/" + listId + "/title"]: v }).catch(() => {}); } };
 $("addsec").onclick = async () => {
   const v = $("newsec").value.trim(); if (!v) return;
   const c = isAdmin() ? await ask(`Add section "${v}"`, "Add for everyone", "Add just for me") : "me"; if (!c) return;
@@ -1707,6 +1716,146 @@ const setOffline = () => { $("offlineBar").style.display = navigator.onLine ? "n
 addEventListener("online", setOffline); addEventListener("offline", setOffline); setOffline();
 if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
 
+/* ================= owner console ================= */
+const OWNER_SS = "keta-ownerok";
+const mk = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); kids.forEach(k => e.append(k)); return e; };
+const btn = (text, fn, cls) => { const b = mk("button", { textContent: text, className: cls || "" }); b.style.margin = "3px 4px 3px 0"; b.onclick = fn; return b; };
+const ownerHash = pw => sha256("owner:" + pw);
+const baseUrl = () => location.origin + location.pathname;
+let ownerRegistered = false;
+async function ownerRegister(s) { // every trip adds itself to the owner's overview (once)
+  if (ownerRegistered || !s || !s.sections) return; ownerRegistered = true;
+  try {
+    const cur = await P.get("registry/" + listId);
+    if (!cur) await P.patch({ ["registry/" + listId]: { title: s.title || "Keta Packing List", created: Date.now(), ownerName: ((s.members || {})[s.owner] || {}).name || "" } });
+  } catch {}
+}
+function showClosed() {
+  recovery = true; const w = document.querySelector(".wrap"); w.textContent = "";
+  w.append(mk("h1", { textContent: "🎒 Seldom Packing Assist" }), mk("div", { className: "card" }, mk("b", { textContent: "This trip has been closed." }), mk("p", { className: "hint", textContent: "The owner closed this list. Please ask your captain for a new link." })));
+}
+function linkBox(host, label, url) {
+  const box = mk("div", { className: "card" }); box.style.background = "#eef6f9";
+  const inp = mk("input", { type: "text", value: url, readOnly: true }); inp.style.width = "100%";
+  const wa = mk("a", { href: "https://wa.me/?text=" + encodeURIComponent(url), target: "_blank", textContent: "Send on WhatsApp" }); wa.style.margin = "0 8px";
+  box.append(mk("b", { textContent: label }), mk("p", { className: "hint", textContent: "Send this to one person only. It is their personal link." }), inp,
+    btn("Copy", async () => { try { await navigator.clipboard.writeText(url); } catch { inp.select(); document.execCommand("copy"); } }, "primary"), wa);
+  host.prepend(box);
+}
+async function ownerConsole() {
+  recovery = true;
+  const w = document.querySelector(".wrap"); w.textContent = "";
+  w.append(mk("h1", { textContent: "🛡 Owner console" }));
+  const oh = await P.get("platform/ownerHash");
+  let ok = ""; try { ok = sessionStorage.getItem(OWNER_SS) || ""; } catch {}
+  if (oh && ok === oh) return ownerHome();
+  const c = mk("div", { className: "card" }); w.append(c);
+  const err = mk("div", { className: "err" });
+  const p1 = mk("input", { type: "password", id: "ownPw", placeholder: oh ? "Owner passcode" : "Choose an owner passcode (6+ characters)" }); p1.style.cssText = "width:100%;margin-top:8px";
+  const p2 = mk("input", { type: "password", id: "ownPw2", placeholder: "Type it again" }); p2.style.cssText = "width:100%;margin-top:8px";
+  const go = mk("button", { className: "primary", id: "ownGo", textContent: oh ? "Log in" : "Set passcode and enter" }); go.style.marginTop = "10px";
+  go.onclick = async () => {
+    const pw = p1.value;
+    if (oh) { if ((await ownerHash(pw)) !== oh) { err.textContent = "That passcode is not right."; return; } try { sessionStorage.setItem(OWNER_SS, oh); } catch {} return ownerConsole(); }
+    if (pw.length < 6) { err.textContent = "Use at least 6 characters."; return; }
+    if (pw !== p2.value) { err.textContent = "The two passcodes do not match."; return; }
+    const h = await ownerHash(pw); await P.patch({ "platform/ownerHash": h }); try { sessionStorage.setItem(OWNER_SS, h); } catch {} recovery = false; return ownerConsole();
+  };
+  c.append(mk("b", { textContent: oh ? "Owner login" : "First time: set your owner passcode" }),
+    mk("p", { className: "hint", textContent: oh ? "Only the owner of the whole platform should be here." : "Do this now, before anyone else opens this page. You can change it later." }), p1);
+  if (!oh) c.append(p2); c.append(err, go);
+}
+async function ownerHome() {
+  const w = document.querySelector(".wrap"); w.textContent = "";
+  w.append(mk("h1", { textContent: "🛡 Owner console" }));
+  const top = mk("div", { className: "card" });
+  top.append(mk("p", { className: "hint", textContent: "You can see and manage every trip here without joining any of them. Nobody on a trip is notified when you look." }),
+    btn("Change owner passcode", async () => { const v = prompt("New owner passcode (6+ characters)"); if (!v || v.length < 6) return; const h = await ownerHash(v); await P.patch({ "platform/ownerHash": h }); try { sessionStorage.setItem(OWNER_SS, h); } catch {} alert("Passcode changed."); }),
+    btn("Log out", () => { try { sessionStorage.removeItem(OWNER_SS); } catch {} location.href = baseUrl() + "?owner=1"; }));
+  w.append(top);
+  // create a trip for someone
+  const cr = mk("div", { className: "card" }); cr.append(mk("b", { textContent: "Create a trip for someone" }));
+  const ti = mk("input", { type: "text", id: "ocTitle", maxLength: 50, placeholder: "Trip name" }), ni = mk("input", { type: "text", id: "ocName", maxLength: 20, placeholder: "Captain's name" });
+  [ti, ni].forEach(i => i.style.cssText = "width:100%;margin-top:8px");
+  const out = mk("div");
+  cr.append(ti, ni, btn("Create and get captain link", async () => {
+    const t = ti.value.trim(), n = ni.value.trim(); if (!t || !n) return;
+    const id = newId0(), cap = "u" + Math.random().toString(36).slice(2, 10), code = newCode(), a = genericSeed();
+    await P.patch({ ["lists/" + id]: { sections: a.sections, items: a.items, title: t, owner: cap, adminHash: await sha256(code), version: 3, gearSeeded: true, waterSeeded: true, members: { [cap]: { name: n } } }, ["registry/" + id]: { title: t, created: Date.now(), ownerName: n } });
+    const u = new URL(baseUrl()); u.searchParams.set("list", id); u.searchParams.set("me", cap); u.searchParams.set("n", n); u.searchParams.set("k", code);
+    linkBox(out, `Captain link for ${n} (${t})`, u.toString()); ti.value = ""; ni.value = ""; loadTrips();
+  }, "primary"));
+  cr.append(out); w.append(cr);
+  // register an existing trip
+  const ad = mk("div", { className: "card" }); ad.append(mk("b", { textContent: "Add an existing trip to this overview" }), mk("p", { className: "hint", textContent: "Paste its list link. (Trips also appear here by themselves once their captain opens them after the update.)" }));
+  const ai = mk("input", { type: "text", id: "oaLink", placeholder: "Paste list link" }); ai.style.width = "100%";
+  ad.append(ai, btn("Add", async () => {
+    let id = ""; try { id = clean(new URL(ai.value.replace(/\s+/g, "")).searchParams.get("list")); } catch { id = clean(ai.value); }
+    if (!id) return; const d = await P.get("lists/" + id); if (!d || !d.sections) { alert("No trip found with that link."); return; }
+    await P.patch({ ["registry/" + id]: { title: d.title || "Keta Packing List", created: Date.now(), ownerName: ((d.members || {})[d.owner] || {}).name || "" } }); ai.value = ""; loadTrips();
+  }));
+  w.append(ad);
+  w.append(mk("h2", { textContent: "All trips", id: "allTripsH" }), mk("div", { id: "tripList" }));
+  loadTrips();
+}
+async function loadTrips() {
+  const host = $("tripList"); host.textContent = "Loading…";
+  const reg = (await P.get("registry")) || {};
+  const ids = Object.keys(reg).sort((a, b) => (reg[b].created || 0) - (reg[a].created || 0));
+  const data = await Promise.all(ids.map(id => P.get("lists/" + id)));
+  host.textContent = ""; $("allTripsH").textContent = `All trips (${ids.length})`;
+  if (!ids.length) host.append(mk("p", { className: "hint", textContent: "No trips yet." }));
+  ids.forEach((id, i) => host.append(tripCard(id, data[i], reg[id])));
+}
+function tripCard(id, d, r) {
+  const card = mk("div", { className: "card trip", id: "trip-" + id });
+  if (!d || !d.sections) {
+    card.append(mk("b", { textContent: (r.title || id) + " (empty or deleted)" }), mk("br"), btn("Remove from overview", async () => { await P.patch({ ["registry/" + id]: null }); loadTrips(); }));
+    return card;
+  }
+  const mem = d.members || {}, memIds = Object.keys(mem), items = Object.values(d.items || {});
+  const title = d.title || "Keta Packing List", cap = (mem[d.owner] || {}).name || "(no captain)";
+  card.append(mk("b", { textContent: "🎒 " + title }), mk("div", { className: "hint", textContent: `Captain: ${cap} · ${memIds.length} people · ${items.length} items · id ${id}` }));
+  const detail = mk("div"); detail.style.display = "none";
+  const link = () => baseUrl() + "?list=" + id;
+  const reload = async () => { const nd = await P.get("lists/" + id); card.replaceWith(tripCard(id, nd, r)); };
+  const issue = async (mid) => {
+    if (!confirm(`Make ${(mem[mid] || {}).name || "this person"} the captain? The current captain will lose captain rights.`)) return;
+    const code = newCode(); await P.patch({ [`lists/${id}/owner`]: mid, [`lists/${id}/adminHash`]: await sha256(code) });
+    const u = new URL(link()); u.searchParams.set("me", mid); u.searchParams.set("n", (mem[mid] || {}).name || ""); u.searchParams.set("k", code);
+    linkBox(card, `New captain link for ${(mem[mid] || {}).name}`, u.toString());
+  };
+  const drawDetail = () => {
+    detail.textContent = "";
+    memIds.sort((a, b) => (mem[a].name || "").localeCompare(mem[b].name || "")).forEach(mid => {
+      const m = mem[mid], ticks = items.filter(it => it.checks && it.checks[mid]).length;
+      const tags = [mid === d.owner && "captain", m.cook && "cook", m.coord && "coordinator"].filter(Boolean).join(", ");
+      const row = mk("div", { className: "mrow" }); row.style.cssText = "padding:6px 0;border-top:1px solid #e3e8eb";
+      row.append(mk("span", { textContent: `${m.name || mid}${tags ? " (" + tags + ")" : ""} · ${ticks} ticked ` }),
+        btn("Make captain", () => issue(mid)),
+        btn("Remove", async () => { if (!confirm(`Remove ${m.name} from this trip?`)) return; await removeFrom(mid, m.name, false); }),
+        btn("Remove permanently", async () => { if (!confirm(`Remove ${m.name} and block their device?`)) return; await removeFrom(mid, m.name, true); }));
+      detail.append(row);
+    });
+    Object.entries(d.removed || {}).forEach(([mid, nm]) => detail.append(mk("div", { style: "padding:6px 0;border-top:1px solid #e3e8eb" }, mk("span", { textContent: `${typeof nm === "string" ? nm : mid} (removed) ` }), btn("Allow back", async () => { await P.patch({ [`lists/${id}/removed/${mid}`]: null }); reload(); }))));
+    Object.entries(d.blocked || {}).forEach(([mid, nm]) => detail.append(mk("div", { style: "padding:6px 0;border-top:1px solid #e3e8eb" }, mk("span", { textContent: `${typeof nm === "string" ? nm : mid} (blocked) ` }), btn("Allow back", async () => { await P.patch({ [`lists/${id}/blocked/${mid}`]: null }); reload(); }))));
+    const t = d.trip || {}; if (t.start || t.meet) detail.append(mk("p", { className: "hint", textContent: `Trip: ${t.start || "?"}${t.end ? " to " + t.end : ""}${t.meet ? " · meet " + t.meet : ""}` }));
+  };
+  const removeFrom = async (mid, nm, forever) => {
+    const u = { [`lists/${id}/members/${mid}`]: null, [`lists/${id}/${forever ? "blocked" : "removed"}/${mid}`]: nm || true };
+    Object.entries(d.items || {}).forEach(([iid, it]) => { if (it.checks && it.checks[mid]) u[`lists/${id}/items/${iid}/checks/${mid}`] = null; if (it.pledges && it.pledges[mid]) u[`lists/${id}/items/${iid}/pledges/${mid}`] = null; });
+    ["travel", "travelOk", "needs", "locations", "sharing"].forEach(k => u[`lists/${id}/${k}/${mid}`] = null);
+    await P.patch(u); reload();
+  };
+  card.append(btn("View details", () => { if (detail.style.display === "none") { drawDetail(); detail.style.display = ""; } else detail.style.display = "none"; }, "primary"),
+    btn("Copy list link", async () => { try { await navigator.clipboard.writeText(link()); } catch { prompt("Copy this link", link()); } }),
+    btn("Rename", async () => { const v = (prompt("Trip name", title) || "").trim().slice(0, 50); if (!v) return; await P.patch({ [`lists/${id}/title`]: v, [`registry/${id}/title`]: v }); reload(); }),
+    btn("Backup", () => download(`${title.replace(/[^A-Za-z0-9]+/g, "_")}_Backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ _type: "keta-backup", _v: 1, listId: id, savedAt: new Date().toISOString(), ...d }, null, 2), "application/json")),
+    btn("Delete trip", async () => { if (prompt(`This removes "${title}" and everyone's ticks for good. Type DELETE to confirm.`) !== "DELETE") return; await P.patch({ ["lists/" + id]: null, ["registry/" + id]: null, ["platform/deleted/" + id]: true }); loadTrips(); }),
+    detail);
+  return card;
+}
+
 /* ================= start ================= */
 function landing() {
   recovery = true;
@@ -1734,8 +1883,11 @@ function landing() {
   c.append(tin, nin, go); w.append(c);
   const j = document.createElement("div"); j.className = "card"; j.append(Object.assign(document.createElement("b"), { textContent: "Were you sent a link?" }), Object.assign(document.createElement("p"), { className: "hint", textContent: "Just open the link your friend sent you. Nothing to do here." }));
   w.append(j);
+  const ol = mk("a", { href: "?owner=1", id: "ownerLink", textContent: "Owner login" }); ol.style.cssText = "display:block;text-align:center;font-size:12px;color:#8a979f;margin:14px 0";
+  w.append(ol);
 }
 async function start() {
+  if (needOwner) { await ownerConsole(); return; }
   if (needLanding) { landing(); return; }
   if (needOpen) { recoveryScreen("Open your list", "This shortcut doesn't have your list saved yet. Paste your personal link once (best, so you stay the same person), or the list link you were sent. After that it opens straight to your list.", true); return; }
   let name = localStorage.getItem(nameKey);
@@ -1772,12 +1924,14 @@ async function start() {
     }
   });
   let r;
+  try { if (await P.get("platform/deleted/" + listId)) { showClosed(); return; } } catch {}
   let newTitle = ""; try { newTitle = localStorage.getItem("keta-newtitle-" + listId) || ""; } catch {}
   try { r = await store.init(uid, name, linkAccess, newTitle); }
   catch (e) { console.warn("Could not reach the server yet", e); $("offlineBar").style.display = ""; return; }
   if (r.removed) { r.blocked ? showBlocked() : showRemoved(); return; }
   try { localStorage.removeItem("keta-newtitle-" + listId); } catch {}
   saveTrip(listId, state.title || newTitle || "Keta Packing List");
+  ownerRegister(state.sections ? state : { sections: 1, title: newTitle, owner: uid, members: { [uid]: { name } } });
   if (r.admin) {
     localStorage.setItem(adminKey, r.admin.code);
     localStorage.setItem(adminAtKey, String(Date.now() + 5));
