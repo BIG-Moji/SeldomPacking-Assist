@@ -1804,6 +1804,11 @@ async function loadTrips() {
   const ids = Object.keys(reg).sort((a, b) => (reg[b].created || 0) - (reg[a].created || 0));
   const data = await Promise.all(ids.map(id => P.get("lists/" + id)));
   host.textContent = ""; $("allTripsH").textContent = `All trips (${ids.length})`;
+  if (ids.length) {
+    const cc = mk("div", { className: "card", id: "captainsCard" }); cc.append(mk("b", { textContent: "Captains" }));
+    ids.forEach((id, i) => { const d = data[i]; if (!d || !d.sections) return; const cap = ((d.members || {})[d.owner] || {}).name || "(no captain)"; cc.append(mk("div", { textContent: `🎒 ${d.title || "Keta Packing List"} → ${cap}`, style: "padding:3px 0" })); });
+    host.append(cc);
+  }
   if (!ids.length) host.append(mk("p", { className: "hint", textContent: "No trips yet." }));
   ids.forEach((id, i) => host.append(tripCard(id, data[i], reg[id])));
 }
@@ -1839,6 +1844,23 @@ function tripCard(id, d, r) {
     });
     Object.entries(d.removed || {}).forEach(([mid, nm]) => detail.append(mk("div", { style: "padding:6px 0;border-top:1px solid #e3e8eb" }, mk("span", { textContent: `${typeof nm === "string" ? nm : mid} (removed) ` }), btn("Allow back", async () => { await P.patch({ [`lists/${id}/removed/${mid}`]: null }); reload(); }))));
     Object.entries(d.blocked || {}).forEach(([mid, nm]) => detail.append(mk("div", { style: "padding:6px 0;border-top:1px solid #e3e8eb" }, mk("span", { textContent: `${typeof nm === "string" ? nm : mid} (blocked) ` }), btn("Allow back", async () => { await P.patch({ [`lists/${id}/blocked/${mid}`]: null }); reload(); }))));
+    const nm = mid => (mem[mid] || {}).name || mid;
+    const lh = mk("h3", { textContent: "The list (read only)" }); lh.style.margin = "12px 0 4px"; detail.append(lh);
+    Object.entries(d.sections || {}).map(([sid, sec]) => ({ sid, ...sec })).sort((a, b) => (a.order || 0) - (b.order || 0)).forEach(sec => {
+      const its = Object.entries(d.items || {}).map(([iid, it]) => ({ iid, ...it })).filter(it => it.section === sec.sid).sort((a, b) => (a.order || 0) - (b.order || 0));
+      const box = mk("details"); box.style.cssText = "border-top:1px solid #e3e8eb;padding:4px 0";
+      box.append(mk("summary", { textContent: `${sec.name}${sec.private ? " (private to " + nm(sec.private) + ")" : ""} · ${its.length} items` }));
+      its.forEach(it => {
+        const ticked = Object.keys(it.checks || {}).map(nm), pl = Object.entries(it.pledges || {}).map(([mid, v]) => nm(mid) + (v.all ? " (everyone)" : v.n ? " ×" + v.n : v.p ? ` (${v.p}p×${v.d}d)` : ""));
+        const line = mk("div", { textContent: `${it.text}${it.private ? " 🔒 " + nm(it.private) : ""}` }); line.style.cssText = "padding:2px 0 2px 8px;font-size:14px";
+        if (ticked.length) line.append(mk("span", { textContent: "  ✓ " + ticked.join(", "), style: "color:#2e7d32" }));
+        if (pl.length) line.append(mk("span", { textContent: "  🍽 " + pl.join(", "), style: "color:#8a5a00" }));
+        box.append(line);
+      });
+      detail.append(box);
+    });
+    const tv = Object.entries(d.travel || {}).filter(([, v]) => v && (v.mode || v.date));
+    if (tv.length) { const th = mk("h3", { textContent: "Travel plans" }); th.style.margin = "12px 0 4px"; detail.append(th); tv.forEach(([mid, v]) => detail.append(mk("div", { textContent: `${nm(mid)}: ${[v.mode, v.date, v.time, v.from && "from " + v.from, v.with && "with " + nm(v.with)].filter(Boolean).join(" · ")}`, style: "font-size:14px;padding:2px 0" }))); }
     const t = d.trip || {}; if (t.start || t.meet) detail.append(mk("p", { className: "hint", textContent: `Trip: ${t.start || "?"}${t.end ? " to " + t.end : ""}${t.meet ? " · meet " + t.meet : ""}` }));
   };
   const removeFrom = async (mid, nm, forever) => {
@@ -1847,7 +1869,7 @@ function tripCard(id, d, r) {
     ["travel", "travelOk", "needs", "locations", "sharing"].forEach(k => u[`lists/${id}/${k}/${mid}`] = null);
     await P.patch(u); reload();
   };
-  card.append(btn("View details", () => { if (detail.style.display === "none") { drawDetail(); detail.style.display = ""; } else detail.style.display = "none"; }, "primary"),
+  card.append(btn("View list & people", () => { if (detail.style.display === "none") { drawDetail(); detail.style.display = ""; } else detail.style.display = "none"; }, "primary"),
     btn("Copy list link", async () => { try { await navigator.clipboard.writeText(link()); } catch { prompt("Copy this link", link()); } }),
     btn("Rename", async () => { const v = (prompt("Trip name", title) || "").trim().slice(0, 50); if (!v) return; await P.patch({ [`lists/${id}/title`]: v, [`registry/${id}/title`]: v }); reload(); }),
     btn("Backup", () => download(`${title.replace(/[^A-Za-z0-9]+/g, "_")}_Backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ _type: "keta-backup", _v: 1, listId: id, savedAt: new Date().toISOString(), ...d }, null, 2), "application/json")),
