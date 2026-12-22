@@ -411,10 +411,35 @@ function baseSeed() {
   });
   return { sections, items };
 }
-function genericSeed() { // a fresh trip: just the things every traveller needs, visible to everyone from the start
-  const a = baseSeed(), sections = {}, items = {};
-  Object.entries(a.sections).forEach(([k, v]) => { if (v.kind === "personal") sections[k] = { ...v, public: true }; });
-  Object.entries(a.items).forEach(([k, v]) => { if (sections[v.section]) items[k] = v; });
+const TEMPLATES = { // starting lists for "Plan a trip" (name, then [section, items])
+  essentials: { label: "Essentials for any trip", sections: null },
+  service: { label: "Field service day", sections: [
+    ["Ministry bag", ["Bible", "JW Library on phone or tablet", "Publications and invitations", "Pen and notebook", "Territory map or app", "Return-visit notes"]],
+    ["Weather and comfort", ["Umbrella or raincoat", "Hat or cap", "Sunscreen", "Comfortable walking shoes", "Water bottle", "Snack or packed lunch"]],
+    ["Safety and contact", ["Charged phone", "Power bank", "Emergency contact written down", "Small first aid kit", "Mosquito repellent", "Hand sanitiser"]]] },
+  assembly: { label: "Convention or assembly", sections: [
+    ["Documents and money", ["ID and any badge or card", "Cash for transport and food", "Directions to the venue", "Contact of your group captain"]],
+    ["Seat and comfort", ["Bible and notebook", "Pen", "Cushion or folding stool", "Hand fan or small umbrella", "Light jacket", "Water bottle", "Snacks or lunch box"]],
+    ["Clothes", ["Suit or dress clothes", "Dress shoes", "Spare shirt or blouse", "Handkerchief or tissues"]],
+    ["If staying overnight", ["Bedding or sleeping mat", "Toiletries", "Phone charger", "Change of clothes", "Towel"]]] },
+  camping: { label: "Camping or beach", sections: [
+    ["Shelter and sleep", ["Tent or tarpaulin", "Sleeping mat", "Blanket or sleeping bag", "Pillow", "Torch and spare batteries"]],
+    ["Cooking and water", ["Stove or charcoal", "Matches or lighter", "Pot and pan", "Plates, cups and cutlery", "Drinking water containers", "Cooler box"]],
+    ["Beach and sun", ["Swimwear", "Towel", "Sunscreen", "Hat and sunglasses", "Flip-flops"]],
+    ["Safety", ["First aid kit", "Mosquito repellent", "Rubbish bags", "Charged phone and power bank"]]], withEssentials: true },
+  blank: { label: "Blank list (I will add everything)", sections: [] },
+};
+function genericSeed(tpl = "essentials") { // a fresh trip: visible to everyone from the start
+  const t = TEMPLATES[tpl] || TEMPLATES.essentials, sections = {}, items = {};
+  if (!t.sections || t.withEssentials) {
+    const a = baseSeed();
+    Object.entries(a.sections).forEach(([k, v]) => { if (v.kind === "personal") sections[k] = { ...v, public: true, order: (v.order || 0) + (t.withEssentials ? 100 : 0) }; });
+    Object.entries(a.items).forEach(([k, v]) => { if (sections[v.section]) items[k] = v; });
+  }
+  (t.sections || []).forEach(([name, list], si) => {
+    const sid = "t" + String(si).padStart(2, "0"); sections[sid] = { name, order: si, kind: "personal", public: true };
+    list.forEach((text, n) => { items[sid + "i" + String(n).padStart(2, "0")] = { text, section: sid, order: n + 1 }; });
+  });
   return { sections, items };
 }
 function gearSeed(from = 0) {
@@ -502,12 +527,13 @@ const store = {
   sub: cb => backend.sub(cb),
   peek: () => backend.read(),
   patch: u => backend.patch(u),
-  async init(id, name, access, title) {
+  async init(id, name, access, title, tpl) {
     const d = await backend.read(); const u = {}; let admin = null;
     if (!d.sections) { // brand-new list: this person is the owner and admin
       admin = { code: newCode() }; admin.hash = await sha256(admin.code);
-      if (title) { const a = genericSeed(); Object.assign(u, { sections: a.sections, items: a.items, title, owner: id, adminHash: admin.hash, version: 3, gearSeeded: true, waterSeeded: true }); }
-      else { const a = baseSeed(), g = gearSeed(); Object.assign(u, { sections: { ...a.sections, ...g.sections }, items: { ...a.items, ...g.items }, owner: id, adminHash: admin.hash, version: 3, gearSeeded: true, waterSeeded: true }); }
+      if (title) { const a = genericSeed(tpl); Object.assign(u, { sections: a.sections, items: a.items, title, owner: id, adminHash: admin.hash, version: 3, gearSeeded: true, waterSeeded: true }); }
+      else return { notFound: true }; // lists are only created through "Plan a trip" or by the owner, never by a mistyped link
+      if (false) { const a = baseSeed(), g = gearSeed(); Object.assign(u, { sections: { ...a.sections, ...g.sections }, items: { ...a.items, ...g.items }, owner: id, adminHash: admin.hash, version: 3, gearSeeded: true, waterSeeded: true }); }
     } else {
       if (d.blocked && d.blocked[id]) return { removed: true, blocked: true };
       if (d.removed && d.removed[id]) return { removed: true };
@@ -1738,7 +1764,19 @@ if (!standalone) { // always show how to install by hand, in case the browser do
 }
 const setOffline = () => { const b = $("offlineBar"); if (b) b.style.display = navigator.onLine ? "none" : ""; };
 addEventListener("online", setOffline); addEventListener("offline", setOffline); setOffline();
-if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => { // a newer version of the app has taken over
+    if (!hadController || document.getElementById("newVer")) return;
+    const b = document.createElement("div"); b.id = "newVer";
+    b.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:50;background:#1f6f8b;color:#fff;border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 4px 18px rgba(0,0,0,.3)";
+    const t = document.createElement("span"); t.textContent = "A new version of the app is ready."; t.style.flex = "1";
+    const r = document.createElement("button"); r.textContent = "Refresh"; r.onclick = () => location.reload();
+    const x = document.createElement("button"); x.textContent = "Later"; x.onclick = () => b.remove();
+    b.append(t, r, x); document.body.append(b);
+  });
+}
 
 /* ================= owner console ================= */
 const OWNER_SS = "keta-ownerok";
@@ -1753,6 +1791,12 @@ async function ownerRegister(s) { // every trip adds itself to the owner's overv
     const cur = await P.get("registry/" + listId);
     if (!cur) await P.patch({ ["registry/" + listId]: { title: s.title || "Keta Packing List", created: Date.now(), ownerName: ((s.members || {})[s.owner] || {}).name || "" } });
   } catch {}
+}
+function showNotFound() {
+  recovery = true; const w = document.querySelector(".wrap"); w.textContent = "";
+  try { if (localStorage.getItem("keta-last-list") === listId) localStorage.removeItem("keta-last-list"); } catch {}
+  const go = mk("a", { href: location.pathname + "?home=1", className: "pill", textContent: "🎒 My trips & start a new trip" }); go.style.marginTop = "10px";
+  w.append(mk("h1", { textContent: "🎒 Seldom Packing Assist" }), mk("div", { className: "card" }, mk("b", { textContent: "We could not find this trip." }), mk("p", { className: "hint", textContent: "The link may have a mistake in it, for example a missing letter. Ask your captain to send it again, or copy the whole link carefully. Nothing was created." }), go));
 }
 function showClosed() {
   recovery = true; const w = document.querySelector(".wrap"); w.textContent = "";
@@ -1772,35 +1816,57 @@ function linkBox(host, label, url) {
     btn("Copy", async () => { try { await navigator.clipboard.writeText(url); } catch { inp.select(); document.execCommand("copy"); } }, "primary"), wa);
   host.prepend(box);
 }
+const KDF_ITER = 200000;
+const kdf = async (pw, salt, iter = KDF_ITER) => { // slow, salted hashing: makes guessing the passcode offline very expensive
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(salt), iterations: iter, hash: "SHA-256" }, key, 256);
+  return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, "0")).join("");
+};
+async function ownerRec() { const o = await P.get("platform/owner"); if (o && o.hash) return o; const old = await P.get("platform/ownerHash"); return old ? { legacy: old } : null; }
+async function setOwnerPw(pw) { const salt = newCode() + newCode(), hash = await kdf(pw, salt); await P.patch({ "platform/owner": { salt, hash, iter: KDF_ITER }, "platform/ownerHash": null }); return hash; }
+const ownerFails = () => { try { return parseInt(sessionStorage.getItem("keta-ownfail") || "0", 10); } catch { return 0; } };
 async function ownerConsole() {
   recovery = true;
   const w = document.querySelector(".wrap"); w.textContent = "";
   w.append(mk("h1", { textContent: "🛡 Owner console" }));
-  const oh = await P.get("platform/ownerHash");
+  const rec = await ownerRec();
+  const token = rec ? (rec.hash || rec.legacy) : "";
   let ok = ""; try { ok = sessionStorage.getItem(OWNER_SS) || ""; } catch {}
-  if (oh && ok === oh) return ownerHome();
+  if (rec && ok === token) return ownerHome();
   const c = mk("div", { className: "card" }); w.append(c);
   const err = mk("div", { className: "err" });
-  const p1 = mk("input", { type: "password", id: "ownPw", placeholder: oh ? "Owner passcode" : "Choose an owner passcode (6+ characters)" }); p1.style.cssText = "width:100%;margin-top:8px";
+  const p1 = mk("input", { type: "password", id: "ownPw", placeholder: rec ? "Owner passcode" : "Choose an owner passcode (8+ characters)" }); p1.style.cssText = "width:100%;margin-top:8px";
   const p2 = mk("input", { type: "password", id: "ownPw2", placeholder: "Type it again" }); p2.style.cssText = "width:100%;margin-top:8px";
-  const go = mk("button", { className: "primary", id: "ownGo", textContent: oh ? "Log in" : "Set passcode and enter" }); go.style.marginTop = "10px";
+  const go = mk("button", { className: "primary", id: "ownGo", textContent: rec ? "Log in" : "Set passcode and enter" }); go.style.marginTop = "10px";
   go.onclick = async () => {
-    const pw = p1.value;
-    if (oh) { if ((await ownerHash(pw)) !== oh) { err.textContent = "That passcode is not right."; return; } try { sessionStorage.setItem(OWNER_SS, oh); } catch {} return ownerConsole(); }
-    if (pw.length < 6) { err.textContent = "Use at least 6 characters."; return; }
-    if (pw !== p2.value) { err.textContent = "The two passcodes do not match."; return; }
-    const h = await ownerHash(pw); await P.patch({ "platform/ownerHash": h }); try { sessionStorage.setItem(OWNER_SS, h); } catch {} recovery = false; return ownerConsole();
+    const pw = p1.value; go.disabled = true;
+    try {
+      if (rec) {
+        const good = rec.hash ? (await kdf(pw, rec.salt, rec.iter)) === rec.hash : (await ownerHash(pw)) === rec.legacy;
+        if (!good) {
+          const n = ownerFails() + 1; try { sessionStorage.setItem("keta-ownfail", String(n)); } catch {}
+          const wait = Math.min(30, 2 ** (n - 1)); err.textContent = `That passcode is not right. Wait ${wait} second${wait === 1 ? "" : "s"} before trying again.`;
+          setTimeout(() => { go.disabled = false; }, wait * 1000); return;
+        }
+        try { sessionStorage.removeItem("keta-ownfail"); } catch {}
+        const t = rec.hash ? rec.hash : await setOwnerPw(pw); // an older passcode is upgraded to the stronger kind on first login
+        try { sessionStorage.setItem(OWNER_SS, t); } catch {} return ownerConsole();
+      }
+      if (pw.length < 8) { err.textContent = "Use at least 8 characters."; go.disabled = false; return; }
+      if (pw !== p2.value) { err.textContent = "The two passcodes do not match."; go.disabled = false; return; }
+      const h = await setOwnerPw(pw); try { sessionStorage.setItem(OWNER_SS, h); } catch {} return ownerConsole();
+    } catch (e) { err.textContent = "Something went wrong. Check your connection and try again."; go.disabled = false; }
   };
-  c.append(mk("b", { textContent: oh ? "Owner login" : "First time: set your owner passcode" }),
-    mk("p", { className: "hint", textContent: oh ? "Only the owner of the whole platform should be here." : "Do this now, before anyone else opens this page. You can change it later." }), p1);
-  if (!oh) c.append(p2); c.append(err, go);
+  c.append(mk("b", { textContent: rec ? "Owner login" : "First time: set your owner passcode" }),
+    mk("p", { className: "hint", textContent: rec ? "Only the owner of the whole platform should be here." : "Do this now, before anyone else opens this page. Use a long passcode you will not forget. You can change it later." }), p1);
+  if (!rec) c.append(p2); c.append(err, go);
 }
 async function ownerHome() {
   const w = document.querySelector(".wrap"); w.textContent = "";
   w.append(mk("h1", { textContent: "🛡 Owner console" }));
   const top = mk("div", { className: "card" });
   top.append(mk("p", { className: "hint", textContent: "You can see and manage every trip here without joining any of them. Nobody on a trip is notified when you look." }),
-    btn("Change owner passcode", async () => { const v = prompt("New owner passcode (6+ characters)"); if (!v || v.length < 6) return; const h = await ownerHash(v); await P.patch({ "platform/ownerHash": h }); try { sessionStorage.setItem(OWNER_SS, h); } catch {} alert("Passcode changed."); }),
+    btn("Change owner passcode", async () => { const v = prompt("New owner passcode (8+ characters)"); if (!v || v.length < 8) return; const h = await setOwnerPw(v); try { sessionStorage.setItem(OWNER_SS, h); } catch {} alert("Passcode changed."); }),
     btn("Log out", () => { try { sessionStorage.removeItem(OWNER_SS); } catch {} location.href = baseUrl() + "?owner=1"; }));
   w.append(top);
   // create a trip for someone
@@ -1808,9 +1874,10 @@ async function ownerHome() {
   const ti = mk("input", { type: "text", id: "ocTitle", maxLength: 50, placeholder: "Trip name" }), ni = mk("input", { type: "text", id: "ocName", maxLength: 20, placeholder: "Captain's name" });
   [ti, ni].forEach(i => i.style.cssText = "width:100%;margin-top:8px");
   const out = mk("div");
-  cr.append(ti, ni, btn("Create and get captain link", async () => {
+  const ts = mk("select", { id: "ocTpl" }); Object.entries(TEMPLATES).forEach(([k, t]) => ts.append(mk("option", { value: k, textContent: t.label }))); ts.style.cssText = "width:100%;margin-top:8px;padding:8px;font:inherit";
+  cr.append(ti, ts, ni, btn("Create and get captain link", async () => {
     const t = ti.value.trim(), n = ni.value.trim(); if (!t || !n) return;
-    const id = newId0(), cap = "u" + Math.random().toString(36).slice(2, 10), code = newCode(), a = genericSeed();
+    const id = newId0(), cap = "u" + Math.random().toString(36).slice(2, 10), code = newCode(), a = genericSeed(ts.value);
     await P.patch({ ["lists/" + id]: { sections: a.sections, items: a.items, title: t, owner: cap, adminHash: await sha256(code), version: 3, gearSeeded: true, waterSeeded: true, members: { [cap]: { name: n } } }, ["registry/" + id]: { title: t, created: Date.now(), ownerName: n } });
     const u = new URL(baseUrl()); u.searchParams.set("list", id); u.searchParams.set("me", cap); u.searchParams.set("n", n); u.searchParams.set("k", code);
     linkBox(out, `Captain link for ${n} (${t})`, u.toString()); ti.value = ""; ni.value = ""; loadTrips();
@@ -1937,16 +2004,17 @@ function landing() {
   const c = document.createElement("div"); c.className = "card";
   c.append(Object.assign(document.createElement("b"), { textContent: "Start a new trip" }));
   const tin = Object.assign(document.createElement("input"), { type: "text", id: "lpTitle", maxLength: 50, placeholder: "Trip name (e.g. Beach weekend)" });
+  const tsel = mk("select", { id: "lpTpl" }); Object.entries(TEMPLATES).forEach(([k, t]) => tsel.append(mk("option", { value: k, textContent: t.label }))); tsel.style.cssText = "width:100%;margin-top:8px;padding:8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px";
   const nin = Object.assign(document.createElement("input"), { type: "text", id: "lpName", maxLength: 20, placeholder: "Your name", value: localStorage.getItem(nameKey) || "" });
   [tin, nin].forEach(i => { i.style.cssText = "width:100%;margin-top:8px"; });
   const go = Object.assign(document.createElement("button"), { className: "primary", id: "lpGo", textContent: "Create the trip" }); go.style.marginTop = "10px";
   go.onclick = () => {
     const t = tin.value.trim(), n = nin.value.trim(); if (!t || !n) { (t ? nin : tin).focus(); return; }
     const id = newId0();
-    try { localStorage.setItem(nameKey, n); localStorage.setItem("keta-newtitle-" + id, t); localStorage.setItem("keta-last-list", id); } catch {}
+    try { localStorage.setItem(nameKey, n); localStorage.setItem("keta-newtitle-" + id, t); localStorage.setItem("keta-newtpl-" + id, tsel.value); localStorage.setItem("keta-last-list", id); } catch {}
     saveTrip(id, t); location.href = "?list=" + id;
   };
-  c.append(tin, nin, go); w.append(c);
+  c.append(tin, mk("p", { className: "hint", textContent: "Starting list" }), tsel, nin, go); w.append(c);
   const j = mk("div", { className: "card" }), pin = mk("input", { type: "text", id: "lpPaste", placeholder: "Paste your list link or personal link" }), perr = mk("div", { className: "err" });
   pin.style.cssText = "width:100%;margin-top:8px";
   j.append(mk("b", { textContent: "Were you sent a link?" }), mk("p", { className: "hint", textContent: "Open it from your messages, or paste it here (best for the installed app)." }), pin, perr,
@@ -2000,10 +2068,12 @@ async function start() {
   let r;
   try { if (await P.get("platform/deleted/" + listId)) { showClosed(); return; } } catch {}
   let newTitle = ""; try { newTitle = localStorage.getItem("keta-newtitle-" + listId) || ""; } catch {}
-  try { r = await store.init(uid, name, linkAccess, newTitle); }
+  let newTpl = ""; try { newTpl = localStorage.getItem("keta-newtpl-" + listId) || ""; } catch {}
+  try { r = await store.init(uid, name, linkAccess, newTitle, newTpl); }
   catch (e) { console.warn("Could not reach the server yet", e); if ($("offlineBar")) $("offlineBar").style.display = ""; return; }
   if (r.removed) { r.blocked ? showBlocked() : showRemoved(); return; }
-  try { localStorage.removeItem("keta-newtitle-" + listId); } catch {}
+  if (r.notFound) { showNotFound(); return; }
+  try { localStorage.removeItem("keta-newtitle-" + listId); localStorage.removeItem("keta-newtpl-" + listId); } catch {}
   saveTrip(listId, state.title || newTitle || "Keta Packing List");
   ownerRegister(state.sections ? state : { sections: 1, title: newTitle, owner: uid, members: { [uid]: { name } } });
   if (r.admin) {
